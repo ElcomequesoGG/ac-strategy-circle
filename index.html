@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Strategy circle</title>
+<style>
+:root{--bg:#0d141c;--panel:#141e29;--line:#2a3a4b;--ink:#e8eef5;--dim:#8396a8;--me:#ffd166}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px "Bahnschrift","Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;height:100%}
+#wrap{position:relative;min-height:0}
+#c{position:absolute;inset:0;width:100%;height:100%}
+#msg{position:absolute;left:16px;top:14px;color:#ff7a66;font-weight:600}
+aside{background:var(--panel);border-left:1px solid var(--line);overflow:auto;padding:12px 14px}
+.bar{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+button{background:transparent;color:var(--dim);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer}
+button[aria-pressed=true]{color:var(--ink);border-color:var(--me)}
+button:focus-visible{outline:2px solid var(--me);outline-offset:2px}
+table{width:100%;border-collapse:collapse}
+th{color:var(--dim);font-weight:400;text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
+td{padding:5px 6px;border-bottom:1px solid #1c2937;white-space:nowrap}
+td.n{max-width:140px;overflow:hidden;text-overflow:ellipsis}
+.r{text-align:right}
+tr.me td{color:var(--me);font-weight:600}
+tr.pit td{color:var(--dim)}
+@media(max-width:900px){main{grid-template-columns:1fr;grid-template-rows:62vh auto;height:auto;min-height:100%}}
+</style>
+</head>
+<body>
+<main>
+  <div id="wrap"><canvas id="c"></canvas><div id="msg"></div></div>
+  <aside>
+    <div class="bar">
+      <button data-mode="rel" aria-pressed="true">Relative to us</button>
+      <button data-mode="abs" aria-pressed="false">Track position</button>
+      <button id="reset">Reset stops</button>
+    </div>
+    <table><thead><tr><th>P</th><th>Driver</th><th class="r">Gap</th><th class="r">Stops</th></tr></thead><tbody id="rows"></tbody></table>
+  </aside>
+</main>
+<script>
+const C={ring:'#243445',tick:'#4a6279',ink:'#e8eef5',dim:'#8396a8',me:'#ffd166',ahead:'#5cc8ff',behind:'#ff9d73',bg:'#0d141c'};
+const FONT='Bahnschrift,"Segoe UI",system-ui,sans-serif';
+const $=s=>document.querySelector(s), cv=$('#c'), g=cv.getContext('2d');
+const esc=s=>String(s).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+let S=null, mode='rel';
+
+async function poll(){
+  try{S=await (await fetch('/state',{cache:'no-store'})).json()}catch(e){S=null}
+  $('#msg').textContent=!S||!S.cars.length?'Waiting for data from the sim PC...':S.age>2?'Data is '+Math.round(S.age)+' s old':'';
+}
+setInterval(poll,100);poll();
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
+  mode=b.dataset.mode;
+  document.querySelectorAll('[data-mode]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+});
+$('#reset').onclick=()=>fetch('/reset',{method:'POST'});
+
+function model(){
+  if(!S||!S.cars||!S.cars.length)return null;
+  const cars=S.cars.map(c=>({...c,tot:c.l+c.s}));
+  const me=cars.find(c=>c.i===S.me)||cars[0];
+  const best=cars.map(c=>c.b).filter(b=>b>20000).sort((a,b)=>a-b);
+  const ref=best.length?best[best.length>>1]/1000:(S.trackLen>0?S.trackLen/45:90); // reference lap time, s
+  cars.sort((a,b)=>b.tot-a.tot); cars.forEach((c,k)=>{c.pos=k+1;c.stops=(S.stops||{})[c.i]||0});
+  cars.forEach(c=>{c.d=c.tot-me.tot;c.gap=-c.d*ref}); // gap<0: ahead of us (seconds)
+  const ang=s=>(((mode==='rel'?s-me.s:s)%1)+1)%1*2*Math.PI; // clockwise from 12 o'clock
+  return{cars,me,ang};
+}
+const gapTxt=(c,me)=>c===me?'':c.pit?'PIT':Math.abs(c.d)>=1?(c.d>0?'-':'+')+Math.floor(Math.abs(c.d))+'L':(c.gap>0?'+':'-')+Math.abs(c.gap).toFixed(1);
+
+setInterval(()=>{
+  const m=model();
+  $('#rows').innerHTML=m?m.cars.map(c=>`<tr class="${c===m.me?'me':c.pit?'pit':''}"><td>${c.pos}</td><td class="n">${esc(c.n)}</td><td class="r">${gapTxt(c,m.me)}</td><td class="r">${c.stops}</td></tr>`).join(''):'';
+},200);
+
+function fit(){
+  const d=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d)}
+  g.setTransform(d,0,0,d,0,0);return[w,h];
+}
+function text(t,x,y,size,col,weight){g.font=(weight||400)+' '+size+'px '+FONT;g.fillStyle=col;g.textAlign='center';g.textBaseline='middle';g.fillText(t,x,y)}
+
+function draw(){
+  requestAnimationFrame(draw);
+  const[W,H]=fit();g.clearRect(0,0,W,H);
+  const cx=W/2,cy=H/2,R=Math.min(W,H)*0.34;
+  g.lineWidth=16;g.strokeStyle=C.ring;g.beginPath();g.arc(cx,cy,R,0,7);g.stroke();
+  g.lineWidth=1;g.setLineDash([2,6]);g.strokeStyle=C.tick;g.beginPath();g.arc(cx,cy,R*0.8,0,7);g.stroke();g.setLineDash([]);
+  const m=model();if(!m)return;
+  const{cars,me,ang}=m, pt=(a,r)=>[cx+r*Math.sin(a),cy-r*Math.cos(a)];
+  for(let k=0;k<10;k++){ // track-fraction ticks; the long one is the start/finish line
+    const a=ang(k/10),[x1,y1]=pt(a,R-(k?9:16)),[x2,y2]=pt(a,R+(k?9:16));
+    g.strokeStyle=k?C.tick:C.ink;g.lineWidth=k?1:3;g.beginPath();g.moveTo(x1,y1);g.lineTo(x2,y2);g.stroke();
+  }
+  const order=cars.slice().sort((a,b)=>ang(a.s)-ang(b.s));order.forEach((c,k)=>c.k=k);
+  [...cars.filter(c=>c!==me),me].forEach(c=>{
+    const a=ang(c.s),r=c.pit?R*0.8:R,[x,y]=pt(a,r);
+    const col=c===me?C.me:c.d>0?C.ahead:C.behind, rad=c===me?14:11;
+    g.beginPath();g.arc(x,y,rad,0,7);
+    if(c.pit){g.lineWidth=2;g.strokeStyle=col;g.stroke()}else{g.fillStyle=col;g.fill()}
+    if(Math.abs(c.d)>=1){g.lineWidth=1.5;g.strokeStyle=C.ink;g.setLineDash([3,3]);g.beginPath();g.arc(x,y,rad+4,0,7);g.stroke();g.setLineDash([])}
+    text(c.pos,x,y+1,12,c.pit?col:C.bg,700);
+    const[lx,ly]=pt(a,c.pit?R*0.8-26-(c.k%2)*14:R+28+(c.k%2)*16);
+    text(c.n.slice(0,10),lx,ly,11,c===me?C.me:C.dim,c===me?700:400);
+  });
+  const ah=cars[me.pos-2],bh=cars[me.pos];
+  text('P'+me.pos,cx,cy-R*0.12,R*0.34,C.ink,700);
+  text('of '+cars.length+'  -  lap '+(me.l+1),cx,cy+R*0.12,R*0.09,C.dim);
+  if(ah)text(ah.n.slice(0,12)+'  '+gapTxt(ah,me).replace('PIT','pit'),cx,cy+R*0.30,R*0.085,C.ahead);
+  if(bh)text(bh.n.slice(0,12)+'  '+gapTxt(bh,me).replace('PIT','pit'),cx,cy+R*0.42,R*0.085,C.behind);
+}
+draw();
+</script>
+</body>
+</html>
