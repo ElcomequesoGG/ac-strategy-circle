@@ -2,7 +2,7 @@
 
 ## Usage
 
-Strategist PC, strategy_server.py plus index.html: a standard-library Python server that serves the circle display. It has a Relative to us view (us at 12 o'clock) and a Track position view. Pit-lane cars sit on an inner ring, lapped cars get a dashed outline, and the sidebar shows gaps and pit-stop counts.
+Strategist PC, '''strategy_server.py''' plus '''index.html''': a standard-library Python server that serves the circle display. It has a Relative to us view (us at 12 o'clock) and a Track position view. Pit-lane cars sit on an inner ring, lapped cars get a dashed outline, and the sidebar shows gaps and pit-stop counts.
 
 Game PC, StrategyCircle/: the Lua app that posts every car's state to the server.
 
